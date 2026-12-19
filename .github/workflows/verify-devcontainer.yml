@@ -15,10 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {config: baseline, runner: ubuntu-latest}
-          - {config: chrome, runner: ubuntu-latest}
-          - {config: chrome-seccomp, runner: ubuntu-latest}
-          - {config: chrome, runner: ubuntu-24.04-arm}
+          - {config: deb-seccomp, runner: ubuntu-latest}
+          - {config: deb-seccomp, runner: ubuntu-24.04-arm}
+          - {config: deb-only, runner: ubuntu-24.04-arm}
+          - {config: deb-sysadmin, runner: ubuntu-latest}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     steps:
@@ -33,13 +33,17 @@ jobs:
           p = pathlib.Path(".devcontainer/devcontainer.json")
           d = json.loads(p.read_text())
           c = os.environ["CONFIG"]
-          if c.startswith("chrome"):
-              d["postCreateCommand"] += " && poetry run playwright install --with-deps chrome"
-          if c == "chrome-seccomp":
+          apt = "default-jre-headless && "
+          assert d["postCreateCommand"].count(apt) == 1
+          deb = "https://dl.google.com/linux/direct/google-chrome-stable_current_$(dpkg --print-architecture).deb"
+          d["postCreateCommand"] = d["postCreateCommand"].replace(apt, apt + f"curl -fsSL -o /tmp/chrome.deb {deb} && sudo apt-get install -y /tmp/chrome.deb && ")
+          if c == "deb-seccomp":
               d["runArgs"] += ["--security-opt", "seccomp=unconfined"]
+          if c == "deb-sysadmin":
+              d["runArgs"] += ["--cap-add=SYS_ADMIN"]
           p.write_text(json.dumps(d, indent=2))
           print("RESULT runArgs", d["runArgs"])
-          print("RESULT postCreate tail", d["postCreateCommand"][-90:])
+          print("RESULT postCreate tail", d["postCreateCommand"])
           PY
 
       - name: Install the Dev Containers CLI
@@ -49,7 +53,7 @@ jobs:
         run: |
           start=$(date +%s)
           set +e
-          devcontainer up --workspace-folder . > up.log 2>&1
+          devcontainer up --workspace-folder . --build-no-cache > up.log 2>&1
           echo "RESULT up_exit=$? seconds=$(( $(date +%s) - start ))"
           grep '"outcome"' up.log | tail -1 | cut -c1-400
           tail -25 up.log
@@ -66,4 +70,6 @@ jobs:
           path: |
             up.log
             pytest.log
+            pytest2.log
             junit.xml
+            junit2.xml
