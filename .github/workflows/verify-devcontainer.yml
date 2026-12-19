@@ -1,0 +1,69 @@
+name: verify-devcontainer
+
+on:
+  push:
+    branches: [verify/devcontainer-chrome]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  devcontainer:
+    name: ${{ matrix.config }} on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {config: baseline, runner: ubuntu-latest}
+          - {config: chrome, runner: ubuntu-latest}
+          - {config: chrome-seccomp, runner: ubuntu-latest}
+          - {config: chrome, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Apply the variant
+        env:
+          CONFIG: ${{ matrix.config }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          p = pathlib.Path(".devcontainer/devcontainer.json")
+          d = json.loads(p.read_text())
+          c = os.environ["CONFIG"]
+          if c.startswith("chrome"):
+              d["postCreateCommand"] += " && poetry run playwright install --with-deps chrome"
+          if c == "chrome-seccomp":
+              d["runArgs"] += ["--security-opt", "seccomp=unconfined"]
+          p.write_text(json.dumps(d, indent=2))
+          print("RESULT runArgs", d["runArgs"])
+          print("RESULT postCreate tail", d["postCreateCommand"][-90:])
+          PY
+
+      - name: Install the Dev Containers CLI
+        run: npm install -g @devcontainers/cli@0.80.2
+
+      - name: Build and set up the devcontainer
+        run: |
+          start=$(date +%s)
+          set +e
+          devcontainer up --workspace-folder . > up.log 2>&1
+          echo "RESULT up_exit=$? seconds=$(( $(date +%s) - start ))"
+          grep '"outcome"' up.log | tail -1 | cut -c1-400
+          tail -25 up.log
+
+      - name: Check inside the container
+        if: always()
+        run: devcontainer exec --workspace-folder . bash .github/verify/checks.sh
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.config }}-${{ matrix.runner }}
+          path: |
+            up.log
+            pytest.log
+            junit.xml
